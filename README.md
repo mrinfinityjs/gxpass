@@ -413,7 +413,7 @@ Copyright (c) 2026 Shane Britt <shane.britt@vp.net>
 
 ## Contributing
 
-[Add contribution guidelines here]
+Fork or put in a PR, you may contact me directly. Much <3 for all cypher punks, thank you for making powerful encryption possible, system security fun, and internet information security fun as well. If you don't wish to contribute, show a cypher punk's projects some love later on. Enjoy!
 
 ## Acknowledgments
 
