@@ -1,6 +1,5 @@
 # Binaries
 gxpass
-gpaxx
 gxpass.exe
 gxpass-linux
 gxpass-macos
@@ -10,8 +9,10 @@ gxpass-windows
 *.so
 *.dylib
 
-# Test binary, built with `go test -c`
+# Test binaries and artifacts
 *.test
+*_test
+test_*
 
 # Output of the go coverage tool
 *.out
