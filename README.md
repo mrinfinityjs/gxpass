@@ -82,6 +82,9 @@ GXPass is a secure, cross-platform password manager built in Go with a modern GU
 - Passwords cleared from memory after use
 - Only SHA256 hashes stored for clipboard verification
 - Secure memory handling throughout the application
+- **Memory locking (mlock)**: Sensitive data (keys, passwords) locked in RAM to prevent swapping to disk
+- Memory locking prevents sensitive data from being written to swap files
+- Note: mlock may require elevated privileges on some systems
 
 ### WireGuard Security
 - Signed messages using Ed25519 signatures

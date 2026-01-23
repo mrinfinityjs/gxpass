@@ -57,6 +57,7 @@ func Encrypt(data []byte, password []byte) ([]byte, error) {
 }
 
 // Decrypt decrypts data using XChaCha20-Poly1305 (quantum-resistant) with a password-derived key
+// The decrypted plaintext is locked in memory to prevent swapping
 func Decrypt(encryptedData []byte, password []byte) ([]byte, error) {
 	if len(encryptedData) < saltSize+nonceSize {
 		return nil, errors.New("encrypted data too short")
@@ -69,9 +70,20 @@ func Decrypt(encryptedData []byte, password []byte) ([]byte, error) {
 
 	// Derive key
 	key := DeriveKey(password, salt)
+	
+	// Lock the derived key in memory (temporary, but still sensitive)
+	// Note: We unlock it immediately after use since it's a temporary value
+	if err := LockMemory(key); err != nil {
+		// If locking fails, continue anyway (may require root privileges)
+		_ = err
+	}
 
 	// Create XChaCha20-Poly1305 cipher
 	aead, err := chacha20poly1305.NewX(key)
+	
+	// Unlock key immediately after creating cipher (no longer needed)
+	UnlockMemory(key)
+	
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +92,14 @@ func Decrypt(encryptedData []byte, password []byte) ([]byte, error) {
 	plaintext, err := aead.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
 		return nil, err
+	}
+
+	// Lock the decrypted plaintext in memory to prevent swapping
+	// Caller is responsible for unlocking when done (or use SecureBytes wrapper)
+	if err := LockMemory(plaintext); err != nil {
+		// If locking fails, still return the data
+		// This allows the app to work even if mlock isn't available (e.g., no root)
+		_ = err
 	}
 
 	return plaintext, nil

@@ -41,10 +41,34 @@ func EncryptPrivateKey(key ed25519.PrivateKey, password []byte) ([]byte, error) 
 }
 
 // DecryptPrivateKey decrypts a private key with a password
+// The decrypted key data is locked in memory to prevent swapping
+// Note: The returned private key's underlying memory is locked.
+// To unlock, you can use UnlockMemory on the key's byte slice, but be careful
+// as ed25519.PrivateKey is a []byte alias and modifying it may cause issues.
 func DecryptPrivateKey(encryptedKey []byte, password []byte) (ed25519.PrivateKey, error) {
 	keyData, err := Decrypt(encryptedKey, password)
 	if err != nil {
 		return nil, err
 	}
-	return DecodePrivateKey(keyData)
+	
+	// Decode the key (this creates a new slice)
+	privateKey, err := DecodePrivateKey(keyData)
+	if err != nil {
+		// Unlock keyData before returning error
+		UnlockMemory(keyData)
+		return nil, err
+	}
+	
+	// Lock the decoded private key's memory
+	// Note: ed25519.PrivateKey is []byte, so we can lock it directly
+	if err := LockMemory(privateKey); err != nil {
+		// If locking fails, still return the key
+		// This allows the app to work even if mlock isn't available (e.g., no root)
+		_ = err
+	}
+	
+	// Unlock the intermediate keyData (we have the decoded key now)
+	UnlockMemory(keyData)
+	
+	return privateKey, nil
 }
