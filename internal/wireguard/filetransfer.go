@@ -875,6 +875,32 @@ func (wd *WireguardDevice) receiveSynced2FAEntries(s network.Stream, peerID peer
 			continue
 		}
 
+		// Handle unsync action
+		if entry.Action == "unsync" {
+			// Unsync this entry
+			wd.Unsync2FAEntry(peerID, entry.Name)
+			
+			// Remove from storage
+			syncedDir, err := storage.GetP2PSynced2FADir(peerInfo.Name)
+			if err == nil {
+				filename := storage.SanitizeFilename(entry.Name) + ".json"
+				filePath := filepath.Join(syncedDir, filename)
+				os.Remove(filePath)
+			}
+			
+			// Report unsync
+			twoFASyncCallbacksMutex.RLock()
+			updateCallback, exists := twoFASyncUpdateCallbacks[wd.Host.ID()]
+			twoFASyncCallbacksMutex.RUnlock()
+			if exists {
+				updateCallback(peerID, TwoFAEntryUpdate{
+					Action: "unsync",
+					Name:   entry.Name,
+				})
+			}
+			continue
+		}
+
 		// Store synced 2FA entry
 		twoFAEntry := &storage.TwoFAEntry{
 			Name:   entry.Name,

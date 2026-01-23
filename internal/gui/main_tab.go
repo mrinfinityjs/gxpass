@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -36,8 +37,10 @@ func NewMainTab(window fyne.Window) fyne.CanvasObject {
 }
 
 func (mt *MainTab) buildUI() fyne.CanvasObject {
+	fmt.Fprintf(os.Stderr, "MainTab.buildUI: Starting...\n")
 	// Loaded key label
 	mt.loadedKeyLabel = widget.NewLabel("No key loaded")
+	fmt.Fprintf(os.Stderr, "MainTab.buildUI: Created label\n")
 	
 	// File list
 	mt.fileList = widget.NewList(
@@ -98,13 +101,14 @@ func (mt *MainTab) buildUI() fyne.CanvasObject {
 	// Initial refresh
 	mt.refreshFileList()
 	
-	// Prompt for key on launch if not loaded (Pass tab is the default/first tab)
-	// Other tabs should only prompt when selected
-	if mt.loadedKeyPath == "" || mt.loadedKeyPassword == "" {
-		mt.promptForKeyOnLaunch()
-	}
+	// Note: Prompt for key will be done after window is shown (in main_window.go)
 	
 	return content
+}
+
+// IsKeyLoaded returns true if a key is currently loaded
+func (mt *MainTab) IsKeyLoaded() bool {
+	return mt.loadedKeyPath != "" && mt.loadedKeyPassword != ""
 }
 
 // promptForKeyOnLaunch prompts user to load a key file on application launch

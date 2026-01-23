@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -11,7 +12,18 @@ import (
 )
 
 func main() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "PANIC: %v\n", r)
+			os.Exit(1)
+		}
+	}()
+
+	fmt.Fprintf(os.Stderr, "Starting GXPass...\n")
+	
 	myApp := app.NewWithID("com.gxpass.app")
+	fmt.Fprintf(os.Stderr, "App created\n")
+	
 	meta := myApp.Metadata()
 	meta.Name = "GXPass"
 	meta.Version = "1.0.0"
@@ -19,10 +31,15 @@ func main() {
 	// Set application icon
 	if err := setAppIcon(myApp); err != nil {
 		// Icon loading failed, but continue without it
-		_ = err
+		fmt.Fprintf(os.Stderr, "Warning: Could not load icon: %v\n", err)
 	}
 
-	gui.NewMainWindow(myApp).ShowAndRun()
+	fmt.Fprintf(os.Stderr, "Creating main window...\n")
+	mw := gui.NewMainWindow(myApp)
+	fmt.Fprintf(os.Stderr, "Main window created, calling ShowAndRun...\n")
+	
+	mw.ShowAndRun()
+	fmt.Fprintf(os.Stderr, "ShowAndRun returned\n")
 }
 
 func setAppIcon(myApp fyne.App) error {

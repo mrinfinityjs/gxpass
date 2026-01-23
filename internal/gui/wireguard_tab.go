@@ -265,16 +265,17 @@ func (wgt *WireguardTab) buildUI() fyne.CanvasObject {
 			return len(wgt.synced2FAEntries)
 		},
 		func() fyne.CanvasObject {
-			// Create template with sender, name, code, and copy button
+			// Create template with sender, name, code, copy button, and unsync button
 			senderLabel := widget.NewLabel("Sender")
 			nameLabel := widget.NewLabel("Name")
 			codeLabel := widget.NewLabel("000000")
 			codeLabel.TextStyle = fyne.TextStyle{Bold: true, Monospace: true}
 			copyBtn := widget.NewButton("Copy", func() {})
+			unsyncBtn := widget.NewButton("Unsync", func() {})
 			
 			return container.NewVBox(
 				container.NewHBox(senderLabel, widget.NewLabel(" - "), nameLabel),
-				container.NewHBox(codeLabel, copyBtn),
+				container.NewHBox(codeLabel, copyBtn, unsyncBtn),
 			)
 		},
 		func(id widget.ListItemID, obj fyne.CanvasObject) {
@@ -291,13 +292,17 @@ func (wgt *WireguardTab) buildUI() fyne.CanvasObject {
 			senderLabel.SetText(entry.SenderKeyFile)
 			nameLabel.SetText(entry.Name)
 			
-			// Update code and copy button
+			// Update code, copy button, and unsync button
 			codeBox := box.Objects[1].(*fyne.Container)
 			codeLabel := codeBox.Objects[0].(*widget.Label)
 			copyBtn := codeBox.Objects[1].(*widget.Button)
+			unsyncBtn := codeBox.Objects[2].(*widget.Button)
 			codeLabel.SetText(entry.Code)
 			copyBtn.OnTapped = func() {
 				wgt.copySynced2FACode(id)
+			}
+			unsyncBtn.OnTapped = func() {
+				wgt.unsync2FAEntry(id)
 			}
 		},
 	)
@@ -1675,6 +1680,83 @@ func (wgt *WireguardTab) copySynced2FACode(id widget.ListItemID) {
 	debugLog.Add(fmt.Sprintf("Copied 2FA code for %s from %s", entry.Name, entry.SenderKeyFile))
 }
 
+// unsync2FAEntry unsyncs a specific 2FA entry for both host and recipient
+func (wgt *WireguardTab) unsync2FAEntry(id widget.ListItemID) {
+	if id >= widget.ListItemID(len(wgt.synced2FAEntries)) {
+		return
+	}
+	
+	entry := wgt.synced2FAEntries[id]
+	
+	// Find the peer that sent this 2FA entry
+	var peerID peer.ID
+	var device *wgmanager.WireguardDevice
+	var peerName string
+	
+	if wgt.deviceManager == nil {
+		return
+	}
+	
+	// Search through all devices and peers to find the sender
+	devices := wgt.deviceManager.GetAllDevices()
+	for _, dev := range devices {
+		peers := dev.GetAllPeers()
+		for _, peer := range peers {
+			if peer.Name == entry.SenderKeyFile {
+				peerID = peer.ID
+				device = dev
+				peerName = peer.Name
+				break
+			}
+		}
+		if peerID != "" {
+			break
+		}
+	}
+	
+	debugLog := GetDebugLog()
+	
+	if device == nil || peerID == "" {
+		// Peer not found, but still unsync locally
+		debugLog.Add(fmt.Sprintf("Unsyncing 2FA entry '%s' from %s (peer not found, local only)", entry.Name, entry.SenderKeyFile))
+	} else {
+		// Unsync on our side
+		device.Unsync2FAEntry(peerID, entry.Name)
+		debugLog.Add(fmt.Sprintf("Unsynced 2FA entry '%s' with %s (local sync state removed)", entry.Name, peerName))
+		
+		// Send unsync notification to peer
+		go func() {
+			// Create unsync update
+			twoFAEntry := &storage.TwoFAEntry{
+				Name:   entry.Name,
+				Secret: entry.Secret,
+				Issuer: entry.Issuer,
+			}
+			
+			if err := device.Send2FAUpdate(peerID, twoFAEntry, "unsync"); err != nil {
+				debugLog := GetDebugLog()
+				debugLog.AddError(fmt.Errorf("Failed to send unsync notification for %s to %s: %w", entry.Name, peerName, err))
+			} else {
+				debugLog := GetDebugLog()
+				debugLog.Add(fmt.Sprintf("Unsync notification sent to %s for 2FA entry '%s'", peerName, entry.Name))
+			}
+		}()
+	}
+	
+	// Remove from local storage
+	syncedDir, err := storage.GetP2PSynced2FADir(entry.SenderKeyFile)
+	if err == nil {
+		filename := storage.SanitizeFilename(entry.Name) + ".json"
+		filePath := filepath.Join(syncedDir, filename)
+		if err := os.Remove(filePath); err == nil {
+			debugLog.Add(fmt.Sprintf("Removed synced 2FA entry '%s' from local storage", entry.Name))
+		}
+	}
+	
+	// Refresh the list
+	wgt.refreshSynced2FAList()
+}
+
 // updateSyncButtonText updates the sync button text based on sync state
 func (wgt *WireguardTab) updateSyncButtonText() {
 	if wgt.selectedPeerIndex < 0 || wgt.selectedPeerIndex >= len(wgt.peers) {
@@ -1805,6 +1887,33 @@ func (wgt *WireguardTab) handle2FASyncUpdate(peerID peer.ID, entry wgmanager.Two
 			peerName = peerID.String()[:16]
 		}
 		debugLog.Add(fmt.Sprintf("Auto-unsynced 2FA entry '%s' with %s after 3 sync failures", entry.Name, peerName))
+		return
+	}
+	
+	if entry.Action == "unsync" {
+		// Get peer name for logging
+		var peerName string
+		if wgt.deviceManager != nil {
+			devices := wgt.deviceManager.GetAllDevices()
+			for _, device := range devices {
+				peers := device.GetAllPeers()
+				for _, peer := range peers {
+					if peer.ID == peerID {
+						peerName = peer.Name
+						break
+					}
+				}
+			}
+		}
+		if peerName == "" {
+			peerName = peerID.String()[:16]
+		}
+		debugLog.Add(fmt.Sprintf("2FA entry '%s' unsynced by %s (recipient notification)", entry.Name, peerName))
+		// Refresh synced 2FA list
+		wgt.refreshSynced2FASenders()
+		if wgt.selectedSenderIndex >= 0 {
+			wgt.refreshSynced2FAList()
+		}
 		return
 	}
 	
