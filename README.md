@@ -101,6 +101,46 @@ cd gxpass
 go build -o gxpass .
 ```
 
+### Build for Mobile
+
+GXPass can be compiled for iOS and Android using Fyne's mobile support.
+
+#### Prerequisites
+
+**For iOS:**
+- macOS (required - iOS builds only work on macOS)
+- Xcode installed
+- Apple Developer Account (for device testing and App Store)
+- Fyne CLI: `go install fyne.io/fyne/v2/cmd/fyne@latest`
+
+**For Android:**
+- Android SDK and NDK installed
+- Java Development Kit (JDK) 11 or later
+- Set `ANDROID_HOME` environment variable
+- Fyne CLI: `go install fyne.io/fyne/v2/cmd/fyne@latest`
+
+#### iOS Build
+
+```bash
+cd mobile/ios
+./build.sh          # Debug build for simulator
+./build.sh release  # Release build for device/App Store
+```
+
+For detailed iOS build instructions, see [mobile/ios/README.md](mobile/ios/README.md).
+
+#### Android Build
+
+```bash
+cd mobile/android
+./build.sh          # Debug APK
+./build.sh release  # Signed release APK
+```
+
+For detailed Android build instructions, see [mobile/android/README.md](mobile/android/README.md).
+
+**Note:** Some features (like WireGuard VPN) may require platform-specific adaptations for mobile. See the mobile README files for platform-specific considerations.
+
 ### Run
 
 ```bash
