@@ -51,3 +51,13 @@ Thumbs.db
 # Backup files
 *.bak
 *.backup
+
+# Mobile build artifacts
+*.apk
+*.aab
+*.ipa
+*.app
+*.keystore
+mobile/android/gxpass-release.keystore
+mobile/ios/*.app
+mobile/ios/*.ipa
