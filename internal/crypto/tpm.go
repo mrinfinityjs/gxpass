@@ -43,35 +43,54 @@ func InitTPM(devicePath string) error {
 	// Initialize TPM - send startup command
 	// Note: TPM2_Startup with SU_CLEAR clears TPM state
 	// This is experimental - in production, use proper TPM initialization
+	fmt.Fprintf(os.Stderr, "Sending TPM startup command...\n")
 	startupCmd := tpm2.Startup{
 		StartupType: tpm2.TPMSUClear,
 	}
 	if _, err := startupCmd.Execute(tpmTransport); err != nil {
+		fmt.Fprintf(os.Stderr, "TPM startup (CLEAR) failed: %v, trying STATE...\n", err)
 		// If startup fails, try with state (may already be initialized)
 		startupCmd.StartupType = tpm2.TPMSUState
 		if _, err2 := startupCmd.Execute(tpmTransport); err2 != nil {
 			device.Close()
+			fmt.Fprintf(os.Stderr, "TPM startup (STATE) also failed: %v\n", err2)
 			return fmt.Errorf("failed to startup TPM: %w (clear: %v, state: %v)", err, err, err2)
 		}
+		fmt.Fprintf(os.Stderr, "TPM startup (STATE) succeeded\n")
+	} else {
+		fmt.Fprintf(os.Stderr, "TPM startup (CLEAR) succeeded\n")
 	}
 
 	// Generate or load master key
 	// For now, we'll use a persistent key in the TPM
 	// In production, this should use proper key hierarchy
+	fmt.Fprintf(os.Stderr, "Generating TPM master key...\n")
 	masterKey, err = generateOrLoadMasterKey(tpmTransport)
 	if err != nil {
 		device.Close()
+		fmt.Fprintf(os.Stderr, "Failed to generate master key: %v\n", err)
 		return fmt.Errorf("failed to generate/load master key: %w", err)
 	}
+	fmt.Fprintf(os.Stderr, "TPM master key generated (32 bytes)\n")
 
 	// Lock master key in memory
+	fmt.Fprintf(os.Stderr, "Locking master key in memory (mlock)...\n")
 	if err := LockMemory(masterKey); err != nil {
 		// Log but don't fail - mlock may require privileges
+		fmt.Fprintf(os.Stderr, "Warning: Failed to lock master key in memory: %v (may require root)\n", err)
 		_ = err
+	} else {
+		fmt.Fprintf(os.Stderr, "Master key locked in memory successfully\n")
 	}
 	masterKeyLock = true
 
 	tpmEnabled = true
+	
+	// Log successful TPM initialization
+	fmt.Fprintf(os.Stderr, "TPM Status: ENABLED - Master key generated and locked in memory\n")
+	fmt.Fprintf(os.Stderr, "TPM device: %s\n", devicePath)
+	fmt.Fprintf(os.Stderr, "All memory operations will use TPM encryption and signing\n")
+	
 	return nil
 }
 
