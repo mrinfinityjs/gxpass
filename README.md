@@ -409,7 +409,7 @@ go test ./...
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
-Copyright (c) 2024 Shane Britt <shane.britt@vp.net>
+Copyright (c) 2026 Shane Britt <shane.britt@vp.net>
 
 ## Contributing
 
