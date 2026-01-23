@@ -2,6 +2,8 @@
 
 GXPass is a secure, cross-platform password manager built in Go with a modern GUI. It features encrypted storage, 2FA code generation, file encryption, integrated WireGuard VPN management, peer-to-peer file transfer, and 2FA synchronization capabilities.
 
+![GXPass Screenshot](assets/screenshot.png)
+
 ## Features
 
 ### 🔐 Password Management
