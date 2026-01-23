@@ -345,6 +345,12 @@ func (wd *WireguardDevice) setupPeerDiscovery() {
 	// Set up ping protocol handler
 	wd.Host.SetStreamHandler(protocol.ID("/gxpass/ping/1.0.0"), wd.handlePing)
 	
+	// Set up file transfer protocol handler
+	wd.Host.SetStreamHandler(protocol.ID("/gxpass/filetransfer/1.0.0"), wd.handleFileTransferRequest)
+	
+	// Set up 2FA sync protocol handler
+	wd.Host.SetStreamHandler(protocol.ID("/gxpass/2fasync/1.0.0"), wd.handleTwoFASyncRequest)
+	
 	// Start peer discovery service
 	go wd.discoverPeers()
 	

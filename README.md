@@ -1,6 +1,6 @@
 # GXPass - Encrypted Password Manager with WireGuard VPN
 
-GXPass is a secure, cross-platform password manager built in Go with a modern GUI. It features encrypted storage, 2FA code generation, file encryption, and integrated WireGuard VPN management with peer-to-peer networking capabilities.
+GXPass is a secure, cross-platform password manager built in Go with a modern GUI. It features encrypted storage, 2FA code generation, file encryption, integrated WireGuard VPN management, peer-to-peer file transfer, and 2FA synchronization capabilities.
 
 ## Features
 
@@ -31,9 +31,30 @@ GXPass is a secure, cross-platform password manager built in Go with a modern GU
 - In-memory WireGuard devices using netstack
 - Peer discovery via libp2p DHT
 - Signed message protocol for secure peer communication
-- Real-time peer statistics
+- Real-time peer statistics with latency measurement
 - Public key infrastructure based on loaded private keys
 - Automatic connection verification
+- Periodic ping (every 160 seconds) to measure peer latency
+
+### 📤 Peer-to-Peer File Transfer
+- Send files and directories to peers over WireGuard tunnels
+- Transfer passwords and 2FA entries securely
+- Automatic file decryption before sending (sender-side)
+- Secure storage on receiver side in `~/.gxpass/p2p/<sender_key>/`
+- Progress tracking with bandwidth and latency information
+- Transfer history tracking
+- Accept/Decline dialog with sender details (latency, public key, WireGuard IP)
+- Directory transfers automatically zipped and extracted
+- Security: Files can only be written to designated P2P directories
+
+### 🔄 2FA Synchronization
+- Sync all 2FA entries or select specific ones
+- Real-time 2FA code updates for synced entries
+- Synced 2FA display with sender key, name, and code
+- Copy-to-clipboard for synced 2FA codes
+- Auto-unsync after 3 consecutive sync failures
+- Non-persistent syncs (resets on app restart)
+- Debug logging for sync events and auto-unsync notifications
 
 ### 🔒 Backup and Restore
 - Encrypted backup of entire `~/.gxpass/` directory
@@ -96,6 +117,11 @@ go build -o gxpass .
 │   └── decrypted/     # Decrypted files (temporary)
 ├── 2fa/               # Encrypted 2FA entries (.gxp files)
 ├── wireguard/         # Encrypted WireGuard configs (.gxp files)
+├── p2p/               # P2P file transfers
+│   └── <sender_key>.gxp/  # Files received from each sender
+│       ├── <files>         # Individual files
+│       ├── <directories>/  # Directory transfers
+│       └── synced_2fa/     # Synced 2FA entries (.json files)
 └── gxpass_backup_*.zip.gxp  # Encrypted backups
 ```
 
@@ -197,6 +223,26 @@ go build -o gxpass .
    - Use "Connect" / "Disconnect" buttons to manually control connections
    - Button state reflects actual connection status
 
+6. **Peer-to-Peer File Transfer**:
+   - Select a peer from the peer list
+   - Use transfer buttons to send:
+     - **📄 File**: Send any file (automatically decrypted if encrypted)
+     - **📁 Directory**: Send entire directories (automatically zipped)
+     - **🔑 Pass**: Send password entries
+     - **🔐 2FA**: Send 2FA entries
+   - Receiver gets Accept/Decline dialog with sender details
+   - Files stored in `~/.gxpass/p2p/<sender_key>/`
+   - Progress shown in debug log with bandwidth and latency
+
+7. **2FA Synchronization**:
+   - **Sync All My 2FAs**: Sync all 2FA entries with a peer
+   - **Sync Selected 2FAs**: Select specific 2FA entries to sync
+   - Synced 2FAs displayed in the middle column below the config editor
+   - Real-time code updates (every 30 seconds)
+   - Auto-unsync after 3 consecutive sync failures
+   - Sync state shown in button text ("Sync All My 2FAs" ↔ "Unsync All My 2FAs")
+   - Notification on tab open if synced 2FAs are active
+
 ### Backup and Restore
 
 1. **Create Backup**:
@@ -224,9 +270,26 @@ go build -o gxpass .
 
 - **wireguard-go**: Pure Go implementation of WireGuard
 - **netstack**: In-memory network stack for user-space tunnels
-- **libp2p**: Peer-to-peer networking library for discovery
+- **libp2p**: Peer-to-peer networking library for discovery and file transfer
 - **DHT**: Distributed hash table for peer discovery
 - **Ed25519**: Cryptographic signatures for message authentication
+- **Protocols**: Custom libp2p protocols for file transfer (`/gxpass/filetransfer/1.0.0`) and 2FA sync (`/gxpass/2fasync/1.0.0`)
+
+### P2P File Transfer
+
+- **Stream-based**: Uses libp2p streams over WireGuard tunnels
+- **Progress Tracking**: Real-time bandwidth and latency reporting
+- **Security**: Path traversal protection, files only writable to designated directories
+- **Auto-decryption**: Encrypted files decrypted on sender side before transmission
+- **Directory Support**: Automatic ZIP compression and extraction
+
+### 2FA Synchronization
+
+- **Selective Sync**: Choose specific 2FA entries or sync all
+- **Failure Tracking**: Per-entry failure counting
+- **Auto-unsync**: Automatic removal after 3 consecutive failures
+- **Non-persistent**: Sync state in-memory only, resets on restart
+- **Real-time Updates**: Synced codes update every 30 seconds
 
 ### Dependencies
 
@@ -254,6 +317,18 @@ Key dependencies include:
 - Check that private key is properly loaded
 - Ensure network connectivity for peer discovery
 
+### P2P File Transfer Issues
+- Ensure both peers are connected to the same WireGuard network
+- Check that peer is selected before attempting transfer
+- Verify file permissions on receiver side
+- Check debug log for transfer progress and errors
+
+### 2FA Sync Issues
+- Syncs are non-persistent and reset on app restart
+- Auto-unsync occurs after 3 consecutive failures (logged in debug)
+- Ensure peer accepts sync request
+- Check debug log for sync status and failures
+
 ### Clipboard Not Clearing
 - Clipboard auto-clear requires the window to remain open
 - SHA256 hash verification ensures only the copied password is cleared
@@ -278,11 +353,13 @@ gxpass/
 │   │   ├── main_tab.go     # Password management tab
 │   │   ├── files_tab.go    # File encryption tab
 │   │   ├── twofa_tab.go    # 2FA management tab
-│   │   ├── wireguard_tab.go # WireGuard VPN tab
+│   │   ├── wireguard_tab.go # WireGuard VPN tab with P2P features
 │   │   ├── manage_tab.go   # Backup/restore tab
+│   │   ├── debug_log.go    # Debug log across all tabs
 │   │   └── ...
 │   ├── wireguard/          # WireGuard device management
-│   │   └── device.go       # Device manager and peer discovery
+│   │   ├── device.go       # Device manager and peer discovery
+│   │   └── filetransfer.go # P2P file transfer and 2FA sync protocols
 │   └── clipboard/          # Clipboard operations
 │       └── clipboard.go    # Secure clipboard with auto-erase
 ├── assets/
@@ -314,7 +391,19 @@ go test ./...
 
 5. **WireGuard Security**: WireGuard configs are encrypted at rest. Messages are signed but not encrypted over the WireGuard tunnel itself.
 
-6. **Backup Security**: Backups are encrypted with a separate password. Store backup passwords securely.
+6. **P2P File Transfer Security**: 
+   - Files are decrypted on sender side before transmission
+   - Receiver stores files in isolated directories per sender
+   - Path traversal protection prevents writing outside designated directories
+   - Transfer requests include sender authentication details
+
+7. **2FA Sync Security**:
+   - Syncs are non-persistent (in-memory only)
+   - Auto-unsync after failures prevents persistent broken syncs
+   - Synced 2FA secrets stored unencrypted (already decrypted from sender)
+   - Sync state resets on app restart
+
+8. **Backup Security**: Backups are encrypted with a separate password. Store backup passwords securely.
 
 ## License
 

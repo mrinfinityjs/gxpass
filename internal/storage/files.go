@@ -26,6 +26,7 @@ const (
 	passwordsDir = "passwords"
 	twoFADir = "2fa"
 	wireguardDir = "wireguard"
+	p2pDir = "p2p"
 )
 
 // GetBaseDir returns the base directory path
@@ -89,6 +90,26 @@ func GetWireguardDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, wireguardDir), nil
+}
+
+// GetP2PDir returns the P2P directory path
+func GetP2PDir() (string, error) {
+	base, err := GetBaseDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, p2pDir), nil
+}
+
+// GetP2PSenderDir returns the P2P directory for a specific sender's key file
+func GetP2PSenderDir(senderKeyFile string) (string, error) {
+	p2pDir, err := GetP2PDir()
+	if err != nil {
+		return "", err
+	}
+	// Sanitize sender key file name
+	sanitized := SanitizeFilename(senderKeyFile)
+	return filepath.Join(p2pDir, sanitized+".gxp"), nil
 }
 
 // SanitizeFilename creates a secure filename from a name
@@ -190,6 +211,17 @@ func EnsureDirectories() error {
 	}
 	if _, err := os.Stat(wireguard); os.IsNotExist(err) {
 		if err := os.MkdirAll(wireguard, 0700); err != nil {
+			return err
+		}
+	}
+	
+	// Create P2P directory if it doesn't exist
+	p2p, err := GetP2PDir()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(p2p); os.IsNotExist(err) {
+		if err := os.MkdirAll(p2p, 0700); err != nil {
 			return err
 		}
 	}
@@ -956,4 +988,275 @@ func ListWireguardConfigs() ([]string, error) {
 	})
 	
 	return files, err
+}
+
+// StoreP2PFile stores a file received via P2P transfer in the sender's directory
+func StoreP2PFile(senderKeyFile, filename string, data []byte) error {
+	if err := EnsureDirectories(); err != nil {
+		return err
+	}
+	
+	senderDir, err := GetP2PSenderDir(senderKeyFile)
+	if err != nil {
+		return err
+	}
+	
+	// Create sender directory if it doesn't exist
+	if err := os.MkdirAll(senderDir, 0700); err != nil {
+		return err
+	}
+	
+	// Sanitize filename to prevent directory traversal
+	sanitizedFilename := SanitizeFilename(filename)
+	// Ensure filename doesn't contain path separators
+	sanitizedFilename = filepath.Base(sanitizedFilename)
+	
+	filePath := filepath.Join(senderDir, sanitizedFilename)
+	
+	// Ensure the file path is within the sender directory (security check)
+	absSenderDir, err := filepath.Abs(senderDir)
+	if err != nil {
+		return err
+	}
+	absFilePath, err := filepath.Abs(filePath)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(absFilePath, absSenderDir) {
+		return fmt.Errorf("security violation: file path outside sender directory")
+	}
+	
+	return os.WriteFile(filePath, data, 0600)
+}
+
+// StoreP2PDirectory stores a directory (zip file) received via P2P transfer
+func StoreP2PDirectory(senderKeyFile, dirName string, zipData []byte) error {
+	if err := EnsureDirectories(); err != nil {
+		return err
+	}
+	
+	senderDir, err := GetP2PSenderDir(senderKeyFile)
+	if err != nil {
+		return err
+	}
+	
+	// Create sender directory if it doesn't exist
+	if err := os.MkdirAll(senderDir, 0700); err != nil {
+		return err
+	}
+	
+	// Sanitize directory name
+	sanitizedDirName := SanitizeFilename(dirName)
+	
+	// Create subdirectory for this directory transfer
+	dirPath := filepath.Join(senderDir, sanitizedDirName)
+	if err := os.MkdirAll(dirPath, 0700); err != nil {
+		return err
+	}
+	
+	// Store zip file
+	zipPath := filepath.Join(dirPath, "file.zip")
+	
+	// Security check: ensure zip path is within sender directory
+	absSenderDir, err := filepath.Abs(senderDir)
+	if err != nil {
+		return err
+	}
+	absZipPath, err := filepath.Abs(zipPath)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(absZipPath, absSenderDir) {
+		return fmt.Errorf("security violation: zip path outside sender directory")
+	}
+	
+	if err := os.WriteFile(zipPath, zipData, 0600); err != nil {
+		return err
+	}
+	
+	// Extract zip file to the same directory
+	zipReader, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	if err != nil {
+		return fmt.Errorf("failed to read zip: %w", err)
+	}
+	
+	for _, file := range zipReader.File {
+		filePath := filepath.Join(dirPath, file.Name)
+		
+		// Security check: ensure extracted file is within the directory
+		absDirPath, err := filepath.Abs(dirPath)
+		if err != nil {
+			return err
+		}
+		absFilePath, err := filepath.Abs(filePath)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(absFilePath, absDirPath) {
+			return fmt.Errorf("security violation: extracted file path outside directory")
+		}
+		
+		// Create directory if needed
+		if file.FileInfo().IsDir() {
+			if err := os.MkdirAll(filePath, 0700); err != nil {
+				return err
+			}
+			continue
+		}
+		
+		// Create parent directories
+		if err := os.MkdirAll(filepath.Dir(filePath), 0700); err != nil {
+			return err
+		}
+		
+		// Extract file
+		outFile, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, file.FileInfo().Mode())
+		if err != nil {
+			return err
+		}
+		
+		rc, err := file.Open()
+		if err != nil {
+			outFile.Close()
+			return err
+		}
+		
+		_, err = io.Copy(outFile, rc)
+		rc.Close()
+		outFile.Close()
+		
+		if err != nil {
+			return err
+		}
+	}
+	
+	return nil
+}
+
+// GetP2PSynced2FADir returns the directory for synced 2FA entries from a specific sender
+func GetP2PSynced2FADir(senderKeyFile string) (string, error) {
+	senderDir, err := GetP2PSenderDir(senderKeyFile)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(senderDir, "synced_2fa"), nil
+}
+
+// StoreSynced2FA stores a synced 2FA entry from a peer
+func StoreSynced2FA(senderKeyFile string, entry *TwoFAEntry) error {
+	if err := EnsureDirectories(); err != nil {
+		return err
+	}
+	
+	syncedDir, err := GetP2PSynced2FADir(senderKeyFile)
+	if err != nil {
+		return err
+	}
+	
+	// Create directory if it doesn't exist
+	if err := os.MkdirAll(syncedDir, 0700); err != nil {
+		return err
+	}
+	
+	// Encode to JSON (not encrypted - already decrypted from sender)
+	jsonData, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	
+	// Create filename
+	filename := SanitizeFilename(entry.Name) + ".json"
+	filePath := filepath.Join(syncedDir, filename)
+	
+	// Security check
+	absSyncedDir, err := filepath.Abs(syncedDir)
+	if err != nil {
+		return err
+	}
+	absFilePath, err := filepath.Abs(filePath)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(absFilePath, absSyncedDir) {
+		return fmt.Errorf("security violation: file path outside synced 2FA directory")
+	}
+	
+	return os.WriteFile(filePath, jsonData, 0600)
+}
+
+// LoadSynced2FA loads a synced 2FA entry
+func LoadSynced2FA(senderKeyFile, filename string) (*TwoFAEntry, error) {
+	syncedDir, err := GetP2PSynced2FADir(senderKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	
+	filePath := filepath.Join(syncedDir, filename)
+	
+	// Read JSON file (not encrypted)
+	jsonData, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, err
+	}
+	
+	// Decode JSON
+	var entry TwoFAEntry
+	if err := json.Unmarshal(jsonData, &entry); err != nil {
+		return nil, err
+	}
+	
+	return &entry, nil
+}
+
+// ListSynced2FAFiles returns all synced 2FA files from a sender
+func ListSynced2FAFiles(senderKeyFile string) ([]string, error) {
+	syncedDir, err := GetP2PSynced2FADir(senderKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	
+	var files []string
+	err = filepath.Walk(syncedDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && strings.HasSuffix(path, ".json") {
+			rel, err := filepath.Rel(syncedDir, path)
+			if err != nil {
+				return err
+			}
+			files = append(files, rel)
+		}
+		return nil
+	})
+	
+	return files, err
+}
+
+// ListAllSynced2FASenders returns all sender key files that have synced 2FA entries
+func ListAllSynced2FASenders() ([]string, error) {
+	p2pDir, err := GetP2PDir()
+	if err != nil {
+		return nil, err
+	}
+	
+	var senders []string
+	err = filepath.Walk(p2pDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		// Check if this is a synced_2fa directory
+		if info.IsDir() && filepath.Base(path) == "synced_2fa" {
+			// Get the sender key file name (parent directory name without .gxp)
+			parentDir := filepath.Dir(path)
+			senderKeyFile := filepath.Base(parentDir)
+			if strings.HasSuffix(senderKeyFile, ".gxp") {
+				senderKeyFile = strings.TrimSuffix(senderKeyFile, ".gxp")
+				senders = append(senders, senderKeyFile)
+			}
+		}
+		return nil
+	})
+	
+	return senders, err
 }
