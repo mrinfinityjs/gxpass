@@ -10,10 +10,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 )
+
+// contains checks if a string contains a substring (case-insensitive)
+func contains(s, substr string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
+}
 
 var (
 	tpmEnabled    bool
@@ -41,24 +47,36 @@ func InitTPM(devicePath string) error {
 	tpmTransport = transport.FromReadWriter(device)
 
 	// Initialize TPM - send startup command
-	// Note: TPM2_Startup with SU_CLEAR clears TPM state
+	// Note: TPM2_Startup may not be needed if TPM is already initialized by system
 	// This is experimental - in production, use proper TPM initialization
-	fmt.Fprintf(os.Stderr, "Sending TPM startup command...\n")
+	fmt.Fprintf(os.Stderr, "Checking TPM initialization status...\n")
+	
+	// Try to send Startup command - if TPM is already initialized, this will fail
+	// but that's OK, we can continue
 	startupCmd := tpm2.Startup{
-		StartupType: tpm2.TPMSUClear,
+		StartupType: tpm2.TPMSUState, // Use STATE (doesn't clear TPM)
 	}
+	
 	if _, err := startupCmd.Execute(tpmTransport); err != nil {
-		fmt.Fprintf(os.Stderr, "TPM startup (CLEAR) failed: %v, trying STATE...\n", err)
-		// If startup fails, try with state (may already be initialized)
-		startupCmd.StartupType = tpm2.TPMSUState
-		if _, err2 := startupCmd.Execute(tpmTransport); err2 != nil {
-			device.Close()
-			fmt.Fprintf(os.Stderr, "TPM startup (STATE) also failed: %v\n", err2)
-			return fmt.Errorf("failed to startup TPM: %w (clear: %v, state: %v)", err, err, err2)
+		errStr := err.Error()
+		// Check if error indicates TPM is already initialized
+		// TPM_RC_INITIALIZE can mean "not initialized" OR "already initialized" depending on context
+		// If it says "already initialized", we can continue
+		if contains(errStr, "already initialized") {
+			fmt.Fprintf(os.Stderr, "TPM already initialized by system - continuing (this is OK)\n")
+			// TPM is already initialized, which is fine - continue without startup
+		} else if contains(errStr, "TPM_RC_INITIALIZE") {
+			// TPM_RC_INITIALIZE can mean the TPM needs initialization OR is already initialized
+			// On many systems, the TPM is initialized at boot, so this error is expected
+			// Try to continue anyway - if TPM is functional, we'll know when we try to use it
+			fmt.Fprintf(os.Stderr, "TPM initialization status unclear (may be already initialized) - continuing\n")
+			fmt.Fprintf(os.Stderr, "Note: If TPM operations fail, TPM may need manual initialization\n")
+		} else {
+			// Some other error - log it but try to continue
+			fmt.Fprintf(os.Stderr, "TPM startup warning: %v (continuing anyway)\n", err)
 		}
-		fmt.Fprintf(os.Stderr, "TPM startup (STATE) succeeded\n")
 	} else {
-		fmt.Fprintf(os.Stderr, "TPM startup (CLEAR) succeeded\n")
+		fmt.Fprintf(os.Stderr, "TPM startup (STATE) succeeded\n")
 	}
 
 	// Generate or load master key
