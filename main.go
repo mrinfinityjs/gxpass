@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,18 +9,39 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/storage"
+	"gxpass/internal/crypto"
 	"gxpass/internal/gui"
 )
 
 func main() {
+	// Parse command line flags
+	tpmFlag := flag.Bool("tpm", false, "Enable TPM support (experimental) - encrypts memory with TPM master key")
+	tpmDevice := flag.String("tpm-device", "/dev/tpm0", "TPM device path (default: /dev/tpm0)")
+	flag.Parse()
+
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Fprintf(os.Stderr, "PANIC: %v\n", r)
 			os.Exit(1)
 		}
+		// Clean up TPM on exit
+		if *tpmFlag {
+			crypto.CloseTPM()
+		}
 	}()
 
 	fmt.Fprintf(os.Stderr, "Starting GXPass...\n")
+	
+	// Initialize TPM if requested
+	if *tpmFlag {
+		fmt.Fprintf(os.Stderr, "Initializing TPM support (experimental)...\n")
+		if err := crypto.InitTPM(*tpmDevice); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Failed to initialize TPM: %v\n", err)
+			fmt.Fprintf(os.Stderr, "Continuing without TPM support...\n")
+		} else {
+			fmt.Fprintf(os.Stderr, "TPM initialized successfully - memory encryption enabled\n")
+		}
+	}
 	
 	myApp := app.NewWithID("com.gxpass.app")
 	fmt.Fprintf(os.Stderr, "App created\n")

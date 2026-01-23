@@ -58,6 +58,7 @@ func Encrypt(data []byte, password []byte) ([]byte, error) {
 
 // Decrypt decrypts data using XChaCha20-Poly1305 (quantum-resistant) with a password-derived key
 // The decrypted plaintext is locked in memory to prevent swapping
+// If TPM is enabled, the plaintext is also encrypted with TPM master key and signed
 func Decrypt(encryptedData []byte, password []byte) ([]byte, error) {
 	if len(encryptedData) < saltSize+nonceSize {
 		return nil, errors.New("encrypted data too short")
@@ -96,6 +97,7 @@ func Decrypt(encryptedData []byte, password []byte) ([]byte, error) {
 
 	// Lock the decrypted plaintext in memory to prevent swapping
 	// Caller is responsible for unlocking when done (or use SecureBytes wrapper)
+	// Note: If TPM is enabled, use SecureMemoryWrite/Read for TPM-protected memory operations
 	if err := LockMemory(plaintext); err != nil {
 		// If locking fails, still return the data
 		// This allows the app to work even if mlock isn't available (e.g., no root)

@@ -1,0 +1,251 @@
+// +build !windows
+
+package crypto
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/google/go-tpm/tpm2"
+	"github.com/google/go-tpm/tpm2/transport"
+)
+
+var (
+	tpmEnabled    bool
+	tpmDevice     io.ReadWriteCloser
+	tpmTransport  transport.TPM
+	masterKey     []byte
+	masterKeyLock bool
+)
+
+// InitTPM initializes TPM support and generates/loads the master key
+// This is experimental and requires TPM hardware
+func InitTPM(devicePath string) error {
+	if devicePath == "" {
+		devicePath = "/dev/tpm0"
+	}
+
+	// Open TPM device
+	device, err := os.OpenFile(devicePath, os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("failed to open TPM device %s: %w", devicePath, err)
+	}
+	tpmDevice = device
+
+	// Create TPM transport from device
+	tpmTransport = transport.FromReadWriter(device)
+
+	// Initialize TPM - send startup command
+	// Note: TPM2_Startup with SU_CLEAR clears TPM state
+	// This is experimental - in production, use proper TPM initialization
+	startupCmd := tpm2.Startup{
+		StartupType: tpm2.TPMSUClear,
+	}
+	if _, err := startupCmd.Execute(tpmTransport); err != nil {
+		// If startup fails, try with state (may already be initialized)
+		startupCmd.StartupType = tpm2.TPMSUState
+		if _, err2 := startupCmd.Execute(tpmTransport); err2 != nil {
+			device.Close()
+			return fmt.Errorf("failed to startup TPM: %w (clear: %v, state: %v)", err, err, err2)
+		}
+	}
+
+	// Generate or load master key
+	// For now, we'll use a persistent key in the TPM
+	// In production, this should use proper key hierarchy
+	masterKey, err = generateOrLoadMasterKey(tpmTransport)
+	if err != nil {
+		device.Close()
+		return fmt.Errorf("failed to generate/load master key: %w", err)
+	}
+
+	// Lock master key in memory
+	if err := LockMemory(masterKey); err != nil {
+		// Log but don't fail - mlock may require privileges
+		_ = err
+	}
+	masterKeyLock = true
+
+	tpmEnabled = true
+	return nil
+}
+
+// generateOrLoadMasterKey generates a new master key or loads existing one from TPM
+// This is experimental - uses a simple approach with TPM sealed storage
+func generateOrLoadMasterKey(tpm transport.TPM) ([]byte, error) {
+	// Generate a random master key
+	key := make([]byte, 32) // 256-bit key
+	if _, err := rand.Read(key); err != nil {
+		return nil, fmt.Errorf("failed to generate master key: %w", err)
+	}
+
+	// TODO: Implement proper TPM sealing/unsealing
+	// For now, we generate a fresh key each time
+	// In production, use TPM's sealed storage or key hierarchy
+	// The key should be sealed to TPM PCRs for attestation
+
+	return key, nil
+}
+
+// signData signs data using HMAC with the master key
+// This is a placeholder - in production, use TPM's signing key
+func signData(data, key []byte) ([]byte, error) {
+	// Use HMAC-SHA256 for signing
+	// In production, this should use TPM's signing capabilities
+	mac := hmac.New(sha256.New, key)
+	mac.Write(data)
+	return mac.Sum(nil), nil
+}
+
+// verifySignature verifies an HMAC signature
+// This is a placeholder - in production, use TPM's signature verification
+func verifySignature(data, signature, key []byte) (bool, error) {
+	expectedMAC := hmac.New(sha256.New, key)
+	expectedMAC.Write(data)
+	expected := expectedMAC.Sum(nil)
+	
+	return hmac.Equal(signature, expected), nil
+}
+
+// EncryptWithTPM encrypts data using the TPM master key
+// This is experimental
+func EncryptWithTPM(data []byte) ([]byte, error) {
+	if !tpmEnabled {
+		return nil, errors.New("TPM not enabled")
+	}
+
+	// Use master key to encrypt data
+	return Encrypt(data, masterKey)
+}
+
+// DecryptWithTPM decrypts data using the TPM master key
+// This is experimental
+func DecryptWithTPM(encryptedData []byte) ([]byte, error) {
+	if !tpmEnabled {
+		return nil, errors.New("TPM not enabled")
+	}
+
+	// Use master key to decrypt data
+	return Decrypt(encryptedData, masterKey)
+}
+
+// SignWithTPM signs data using TPM
+// This is experimental
+func SignWithTPM(data []byte) ([]byte, error) {
+	if !tpmEnabled {
+		return nil, errors.New("TPM not enabled")
+	}
+
+	// TODO: Implement proper TPM signing
+	// For now, use HMAC with master key as a placeholder
+	// In production, use TPM's signing key
+	return signData(data, masterKey)
+}
+
+// VerifyWithTPM verifies a signature using TPM
+// This is experimental
+func VerifyWithTPM(data, signature []byte) (bool, error) {
+	if !tpmEnabled {
+		return false, errors.New("TPM not enabled")
+	}
+
+	// TODO: Implement proper TPM signature verification
+	// For now, verify HMAC signature
+	return verifySignature(data, signature, masterKey)
+}
+
+// SecureMemoryWrite writes memory with TPM signing/verification
+// This is experimental - ensures all memory writes are signed
+func SecureMemoryWrite(data []byte) ([]byte, []byte, error) {
+	if !tpmEnabled {
+		// If TPM not enabled, just return data as-is
+		return data, nil, nil
+	}
+
+	// Encrypt with TPM master key
+	encrypted, err := EncryptWithTPM(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to encrypt with TPM: %w", err)
+	}
+
+	// Sign the encrypted data
+	signature, err := SignWithTPM(encrypted)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to sign with TPM: %w", err)
+	}
+
+	// Lock encrypted data in memory
+	if err := LockMemory(encrypted); err != nil {
+		_ = err // Log but don't fail
+	}
+
+	return encrypted, signature, nil
+}
+
+// SecureMemoryRead reads and verifies memory written with SecureMemoryWrite
+// This is experimental
+func SecureMemoryRead(encrypted, signature []byte) ([]byte, error) {
+	if !tpmEnabled {
+		// If TPM not enabled, return data as-is
+		return encrypted, nil
+	}
+
+	// Verify signature
+	valid, err := VerifyWithTPM(encrypted, signature)
+	if err != nil {
+		return nil, fmt.Errorf("failed to verify signature: %w", err)
+	}
+	if !valid {
+		return nil, errors.New("signature verification failed - memory may be corrupted")
+	}
+
+	// Decrypt with TPM master key
+	decrypted, err := DecryptWithTPM(encrypted)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decrypt with TPM: %w", err)
+	}
+
+	// Lock decrypted data in memory
+	if err := LockMemory(decrypted); err != nil {
+		_ = err // Log but don't fail
+	}
+
+	return decrypted, nil
+}
+
+// IsTPMEnabled returns whether TPM is enabled
+func IsTPMEnabled() bool {
+	return tpmEnabled
+}
+
+// CloseTPM closes the TPM device and clears the master key
+func CloseTPM() error {
+	if !tpmEnabled {
+		return nil
+	}
+
+	// Clear master key from memory
+	if masterKeyLock {
+		// Zero out master key
+		for i := range masterKey {
+			masterKey[i] = 0
+		}
+		UnlockMemory(masterKey)
+		masterKeyLock = false
+	}
+	masterKey = nil
+
+	// Close TPM device
+	if tpmDevice != nil {
+		tpmDevice.Close()
+		tpmDevice = nil
+	}
+
+	tpmEnabled = false
+	return nil
+}

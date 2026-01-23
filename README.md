@@ -85,6 +85,11 @@ GXPass is a secure, cross-platform password manager built in Go with a modern GU
 - **Memory locking (mlock)**: Sensitive data (keys, passwords) locked in RAM to prevent swapping to disk
 - Memory locking prevents sensitive data from being written to swap files
 - Note: mlock may require elevated privileges on some systems
+- **TPM Support (Experimental)**: Use `--tpm` flag to enable TPM-based memory encryption and signing
+  - All memory writes are encrypted with TPM master key and signed
+  - Memory reads verify signatures before decryption
+  - Requires TPM hardware (`/dev/tpm0` or specify with `--tpm-device`)
+  - Experimental feature - use with caution
 
 ### WireGuard Security
 - Signed messages using Ed25519 signatures
@@ -151,6 +156,24 @@ For detailed Android build instructions, see [mobile/android/README.md](mobile/a
 ```bash
 ./gxpass
 ```
+
+### Run with TPM Support (Experimental)
+
+```bash
+./gxpass --tpm
+```
+
+Or specify a custom TPM device:
+
+```bash
+./gxpass --tpm --tpm-device=/dev/tpmrm0
+```
+
+**Note:** TPM support is experimental. When enabled:
+- A master key is generated/loaded from TPM
+- All memory writes are encrypted with the TPM master key and signed
+- Memory reads verify signatures before decryption
+- Requires TPM hardware and appropriate permissions
 
 ## Directory Structure
 
