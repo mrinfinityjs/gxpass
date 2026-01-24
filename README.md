@@ -90,6 +90,11 @@ GXPass is a secure, cross-platform password manager built in Go with a modern GU
   - Memory reads verify signatures before decryption
   - Requires TPM hardware (`/dev/tpm0` or specify with `--tpm-device`)
   - Experimental feature - use with caution
+- **Mobile TEE Support (Coming Soon)**: iOS and Android TEE (Trusted Execution Environment) support planned
+  - **iOS**: Secure Enclave integration for key storage and encryption
+  - **Android**: StrongBox (Titan M2) support for non-exportable keys
+  - Keys generated in hardware security modules cannot be extracted even from memory dumps
+  - See "Future Mobile Security Features" section below for implementation details
 
 ### WireGuard Security
 - Signed messages using Ed25519 signatures
@@ -150,6 +155,8 @@ cd mobile/android
 For detailed Android build instructions, see [mobile/android/README.md](mobile/android/README.md).
 
 **Note:** Some features (like WireGuard VPN) may require platform-specific adaptations for mobile. See the mobile README files for platform-specific considerations.
+
+**Mobile TEE Support:** iOS and Android TEE (Trusted Execution Environment) support is planned for future releases. This will enable hardware-backed key storage and encryption on mobile devices.
 
 ### Run
 
@@ -447,6 +454,35 @@ go build -o gxpass .
 go test ./...
 ```
 
+## Future Mobile Security Features
+
+### iOS TEE Support (Coming Soon)
+- **Secure Enclave**: Integration with iOS Secure Enclave for hardware-backed key storage
+- Non-exportable keys stored in dedicated security processor
+- Keys never leave the Secure Enclave, even during encryption/decryption operations
+
+### Android TEE Support (Coming Soon)
+- **StrongBox (Titan M2)**: Hardware-backed key storage using Android's StrongBox KeyStore
+- **Security Stack**:
+  - **Trusty (TEE)**: Trusted Execution Environment on Tensor G4 chip
+  - **Titan M2™**: Separate, certified security chip (StrongBox) - physically isolated from main processor
+  - **Tensor Security Core**: Additional protection layer coordinating between TEE and Titan chip
+- **Implementation Strategy**:
+  - Use Android KeyStore API with `setIsStrongBoxBacked(true)` flag
+  - Keys generated inside Titan M2 can never leave the chip
+  - Even RAM dumps will only show "Key Alias" (pointer), not the actual key
+  - Hardware-enforced rate limiting and integrity checks
+  - Verified Boot state enforcement (similar to PCR sealing on desktop)
+- **Integration Path**:
+  - Android wrapper (Kotlin/Java) for KeyStore interaction
+  - Go integration via gomobile or CGO
+  - StrongBox flag ensures keys are stored in Titan M2 hardware
+
+**Benefits:**
+- Memory-dump-proof: Private keys never exist in RAM
+- Hardware-enforced security: Rate limiting and tamper resistance
+- Verified Boot integration: Keys only accessible in secure device state
+
 ## Security Considerations
 
 1. **Key Storage**: Private keys are encrypted with user passwords. Keep backups of keys in a secure location.
@@ -472,6 +508,8 @@ go test ./...
    - Sync state resets on app restart
 
 8. **Backup Security**: Backups are encrypted with a separate password. Store backup passwords securely.
+
+9. **Mobile Security (Future)**: When TEE support is implemented, mobile keys will be stored in hardware security modules (Secure Enclave on iOS, Titan M2 on Android), making them resistant to memory dumps and software attacks.
 
 ## License
 
